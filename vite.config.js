@@ -9,7 +9,6 @@ export default defineConfig({
   // config options
   build: {
     outDir: "dist",
-    assetDir: "src",
     rollupOptions: {
       input: {
         main: resolve(__dirname, "index.html"),

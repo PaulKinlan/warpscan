@@ -1,3 +1,82 @@
+export function computeScanSlice({
+  videoWidth,
+  videoHeight,
+  canvasWidth,
+  canvasHeight,
+  direction = "vertical",
+  scanPosition = 0,
+  sliceSize = 1,
+}) {
+  if (
+    !(videoWidth > 0 && videoHeight > 0 && canvasWidth > 0 && canvasHeight > 0)
+  ) {
+    return null;
+  }
+
+  // The video is scaled to "cover" the canvas, so compute scale and crop offsets.
+  const videoAspectRatio = videoWidth / videoHeight;
+  const canvasAspectRatio = canvasWidth / canvasHeight;
+
+  let drawWidth;
+  let drawHeight;
+  let offsetX;
+  let offsetY;
+
+  if (videoAspectRatio > canvasAspectRatio) {
+    // Video is wider than canvas: fit height and crop left/right
+    drawHeight = canvasHeight;
+    drawWidth = drawHeight * videoAspectRatio;
+    offsetX = (drawWidth - canvasWidth) / 2;
+    offsetY = 0;
+  } else {
+    // Video is taller than canvas: fit width and crop top/bottom
+    drawWidth = canvasWidth;
+    drawHeight = drawWidth / videoAspectRatio;
+    offsetX = 0;
+    offsetY = (drawHeight - canvasHeight) / 2;
+  }
+
+  const videoScale = drawWidth / videoWidth;
+
+  if (direction === "vertical") {
+    return {
+      sx: (offsetX + scanPosition) / videoScale,
+      sy: offsetY / videoScale,
+      sWidth: sliceSize / videoScale,
+      sHeight: canvasHeight / videoScale,
+      dx: scanPosition,
+      dy: 0,
+      dWidth: sliceSize,
+      dHeight: canvasHeight,
+      lineStyle: {
+        width: "5px",
+        height: "100%",
+        left: `${scanPosition}px`,
+        top: "0",
+      },
+      limit: canvasWidth,
+    };
+  }
+
+  return {
+    sx: offsetX / videoScale,
+    sy: (offsetY + scanPosition) / videoScale,
+    sWidth: canvasWidth / videoScale,
+    sHeight: sliceSize / videoScale,
+    dx: 0,
+    dy: scanPosition,
+    dWidth: canvasWidth,
+    dHeight: sliceSize,
+    lineStyle: {
+      width: "100%",
+      height: "5px",
+      left: "0",
+      top: `${scanPosition}px`,
+    },
+    limit: canvasHeight,
+  };
+}
+
 export class Scanner {
   constructor(videoElement, outputCanvas, scannerLine) {
     this.videoElement = videoElement;
@@ -14,11 +93,21 @@ export class Scanner {
     this.reset();
   }
 
-  start(direction) {
+  start(direction, dimensions) {
     this.setDirection(direction);
     this.isScanning = true;
-    this.outputCanvas.width = window.innerWidth;
-    this.outputCanvas.height = window.innerHeight;
+    const width =
+      dimensions?.width ??
+      (typeof window !== "undefined"
+        ? window.innerWidth
+        : this.outputCanvas.width);
+    const height =
+      dimensions?.height ??
+      (typeof window !== "undefined"
+        ? window.innerHeight
+        : this.outputCanvas.height);
+    this.outputCanvas.width = width;
+    this.outputCanvas.height = height;
     this.videoElement.play();
   }
 
@@ -45,85 +134,39 @@ export class Scanner {
       return;
     }
 
-    const videoWidth = this.videoElement.videoWidth;
-    const videoHeight = this.videoElement.videoHeight;
-    const canvasWidth = this.outputCanvas.width;
-    const canvasHeight = this.outputCanvas.height;
+    const slice = computeScanSlice({
+      videoWidth: this.videoElement.videoWidth,
+      videoHeight: this.videoElement.videoHeight,
+      canvasWidth: this.outputCanvas.width,
+      canvasHeight: this.outputCanvas.height,
+      direction: this.direction,
+      scanPosition: this.scanPosition,
+    });
 
-    // The video is scaled to "cover" the canvas, so we need to figure out
-    // the scale and offset of the video.
-    const videoAspectRatio = videoWidth / videoHeight;
-    const canvasAspectRatio = canvasWidth / canvasHeight;
-
-    let drawWidth, drawHeight, x, y;
-
-    if (videoAspectRatio > canvasAspectRatio) {
-      // Video is wider than canvas, so it's scaled to fit height
-      drawHeight = canvasHeight;
-      drawWidth = drawHeight * videoAspectRatio;
-      x = (drawWidth - canvasWidth) / 2;
-      y = 0;
-    } else {
-      // Video is taller than canvas, so it's scaled to fit width
-      drawWidth = canvasWidth;
-      drawHeight = drawWidth / videoAspectRatio;
-      x = 0;
-      y = (drawHeight - canvasHeight) / 2;
+    if (!slice) {
+      return;
     }
 
-    if (this.direction === "vertical") {
-      const sliceWidth = 1;
-      const videoScale = drawWidth / videoWidth;
-      const sx = x / videoScale + this.scanPosition / videoScale;
+    this.outputCtx.drawImage(
+      this.videoElement,
+      slice.sx,
+      slice.sy,
+      slice.sWidth,
+      slice.sHeight,
+      slice.dx,
+      slice.dy,
+      slice.dWidth,
+      slice.dHeight
+    );
 
-      this.outputCtx.drawImage(
-        this.videoElement,
-        sx,
-        0,
-        sliceWidth,
-        videoHeight,
-        this.scanPosition,
-        0,
-        sliceWidth,
-        canvasHeight
-      );
+    this.scannerLine.style.width = slice.lineStyle.width;
+    this.scannerLine.style.height = slice.lineStyle.height;
+    this.scannerLine.style.left = slice.lineStyle.left;
+    this.scannerLine.style.top = slice.lineStyle.top;
 
-      this.scannerLine.style.width = "5px";
-      this.scannerLine.style.height = "100%";
-      this.scannerLine.style.left = `${this.scanPosition}px`;
-      this.scannerLine.style.top = "0";
-
-      this.scanPosition = this.scanPosition + 1;
-      if (this.scanPosition >= canvasWidth) {
-        this.stop();
-      }
-    } else {
-      // horizontal
-      const sliceHeight = 1;
-      const videoScale = drawHeight / videoHeight;
-      const sy = y / videoScale + this.scanPosition / videoScale;
-
-      this.outputCtx.drawImage(
-        this.videoElement,
-        0,
-        sy,
-        videoWidth,
-        sliceHeight,
-        0,
-        this.scanPosition,
-        canvasWidth,
-        sliceHeight
-      );
-
-      this.scannerLine.style.width = "100%";
-      this.scannerLine.style.height = "5px";
-      this.scannerLine.style.left = "0";
-      this.scannerLine.style.top = `${this.scanPosition}px`;
-
-      this.scanPosition = this.scanPosition + 1;
-      if (this.scanPosition >= canvasHeight) {
-        this.stop();
-      }
+    this.scanPosition = this.scanPosition + 1;
+    if (this.scanPosition >= slice.limit) {
+      this.stop();
     }
   }
 }
